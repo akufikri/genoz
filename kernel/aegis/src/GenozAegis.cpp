@@ -25,4 +25,16 @@ void GenozAegis::stop(IOService *provider) {
     super::stop(provider);
 }
 
-KMOD_EXPLICIT_DECL(com.genoz.aegis, "0.1.0", 0, 0)
+static kern_return_t genoz_kmod_start(kmod_info_t *ki, void *data) {
+    (void)ki;
+    (void)data;
+    return KERN_SUCCESS;
+}
+
+static kern_return_t genoz_kmod_stop(kmod_info_t *ki, void *data) {
+    (void)ki;
+    (void)data;
+    return KERN_SUCCESS;
+}
+
+KMOD_EXPLICIT_DECL(com.genoz.aegis, "0.1.0", genoz_kmod_start, genoz_kmod_stop)
