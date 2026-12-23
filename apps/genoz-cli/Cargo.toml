@@ -1,0 +1,25 @@
+[package]
+name = "genoz-cli"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "genoz"
+path = "src/main.rs"
+
+[dependencies]
+genoz-cortex.workspace = true
+genoz-pulse.workspace = true
+genoz-ember.workspace = true
+genoz-mist.workspace = true
+genoz-tempo.workspace = true
+genoz-flow.workspace = true
+genoz-quench.workspace = true
+genoz-lens.workspace = true
+genoz-veil.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+libc.workspace = true
+ctrlc.workspace = true
+clap.workspace = true

@@ -1,0 +1,7 @@
+[package]
+name = "genoz-veil"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+genoz-cortex.workspace = true

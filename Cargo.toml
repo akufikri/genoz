@@ -1,0 +1,25 @@
+[workspace]
+resolver = "2"
+members = ["modules/*", "apps/genoz-cli"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+libc = "0.2"
+ctrlc = "3"
+clap = { version = "4", features = ["derive"] }
+genoz-cortex = { path = "modules/cortex" }
+genoz-pulse = { path = "modules/pulse" }
+genoz-ember = { path = "modules/ember" }
+genoz-mist = { path = "modules/mist" }
+genoz-tempo = { path = "modules/tempo" }
+genoz-flow = { path = "modules/flow" }
+genoz-quench = { path = "modules/quench" }
+genoz-lens = { path = "modules/lens" }
+genoz-veil = { path = "modules/veil" }

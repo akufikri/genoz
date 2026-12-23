@@ -1,0 +1,10 @@
+[package]
+name = "genoz-lens"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+genoz-cortex.workspace = true
+genoz-pulse.workspace = true
+serde.workspace = true
+serde_json.workspace = true

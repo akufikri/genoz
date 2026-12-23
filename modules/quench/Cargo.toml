@@ -1,0 +1,8 @@
+[package]
+name = "genoz-quench"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+genoz-cortex.workspace = true
+serde.workspace = true

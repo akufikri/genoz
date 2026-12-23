@@ -1,0 +1,9 @@
+[package]
+name = "genoz-pulse"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+genoz-cortex.workspace = true
+libc.workspace = true
+serde.workspace = true
