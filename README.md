@@ -1,26 +1,36 @@
 # Genoz
 
-Genoz adalah aplikasi pengurang beban modular untuk macOS yang ditulis dalam Rust dan ditargetkan ke MacBook Air M1 8GB. Daemon membaca telemetri OS, menjalankan kebijakan deterministik di `genoz-cortex`, membatasi prioritas dan duty cycle proses background milik user login, memberi prioritas pada renderer Microsoft Edge, serta menghentikan service database Homebrew yang tidak dipakai.
+Genoz is a modular, Rust-based resource management tool for macOS. It monitors system telemetry and applies deterministic policies to help manage background workloads, particularly on Macs with limited memory.
 
-Semua aksi enforcement berjalan di user-space, dibatasi pada UID login, dan dapat dipulihkan. Kext `GenozAegis` hanya probe/load proof, bukan hook scheduler atau `vm_compressor`.
+The long-term goal is to support the full range of Mac computers. Development starts with Apple Silicon M1 devices, particularly the 8 GB MacBook Air, and will expand to other Apple Silicon and Intel Macs as compatibility is verified.
 
-## Fitur
+## Compatibility
 
-- Sampling telemetri macOS: proses via `ps`, memori via `vm_stat`, `memory_pressure`, `sysctl`, thermal via `NSProcessInfo.thermalState`, daya via `pmset`.
-- Kebijakan deterministik tanpa ML: nama proses background, cap core, duty cycle, dan level memori.
-- `mdworker_shared` boleh dikenai duty cycle `SIGSTOP`/`SIGCONT` dalam batas 20-100%.
-- Proses background terpilih diberi `nice` 15 secara default.
-- Thermal Serious/Critical memakai hysteresis 60 detik dan cap 0.5 core.
-- Renderer Microsoft Edge diberi `nice` 10 saat RSS total >= 1500 MB atau thermal >= Serious.
-- `genoz quench` menghentikan `mariadb`, `postgresql@15`, dan `redis` milik user lewat `brew services stop`.
-- `genoz run-cmd` menjalankan program dengan nice 10 dan I/O throttle.
-- `genoz lens` mengaudit proses Microsoft Edge dan bisa mengeluarkan JSON.
-- `genoz doctor` memeriksa platform, tool, konfigurasi, thermal, dan status service.
-- Kext `GenozAegis` (`com.genoz.aegis`) sudah bisa dibangun untuk `arm64e` dan memakai `_kmod_info` dengan start/stop valid.
+| Device family | Status |
+| --- | --- |
+| MacBook Air M1, 8 GB | Primary development and runtime test target |
+| Other M1 Macs | Intended target; broader model coverage remains unverified |
+| Later Apple Silicon Macs | Planned; compatibility testing required |
+| Intel Macs | Planned; architecture-specific validation required |
 
-## Arsitektur
+Genoz currently targets macOS arm64. Support for every Mac model and macOS version has not yet been verified.
 
-Alur satu siklus daemon:
+## Features
+
+- **System telemetry** — Samples processes with `ps`, memory with `vm_stat`, `memory_pressure`, and `sysctl`, thermal state with `NSProcessInfo.thermalState`, and power information with `pmset`.
+- **Deterministic policies** — Uses explicit rules for background process names, CPU core budgets, duty cycles, and memory levels.
+- **Background workload control** — Assigns a default nice value of 15 to selected background processes. Eligible `mdworker_shared` processes can be duty-cycled with `SIGSTOP` and `SIGCONT` within a 20–100% range.
+- **Thermal management** — Applies a 0.5-core background budget at Serious or Critical thermal levels, with a 60-second exit hysteresis by default.
+- **Edge process management** — Applies a nice value of 10 to Microsoft Edge renderers when total RSS reaches 1,500 MB or the effective thermal state is Serious or higher.
+- **Service management** — `genoz quench` stops configured Homebrew services, including MariaDB, PostgreSQL 15, and Redis by default.
+- **Command wrapper** — `genoz run-cmd` runs a command with a configurable nice value and disk I/O throttling.
+- **Diagnostics** — `genoz lens` audits Edge processes and supports JSON output. `genoz doctor` checks the environment and service status.
+
+All runtime enforcement operates in user space and is restricted to processes owned by the logged-in user. The optional `GenozAegis` kernel extension is a build and load proof of concept. It does not hook the scheduler or `vm_compressor`.
+
+## Architecture
+
+A daemon cycle follows this sequence
 
 ```text
 pulse.sample()
@@ -31,98 +41,110 @@ pulse.sample()
   -> tempo.apply(actions)
 ```
 
-Ringkasnya: `probe -> policy -> action`. Semua keputusan dibuat oleh `cortex` dari `Observation` + `Config`; `tempo` mengeksekusi aksi ke proses user login dan mencatat state asli untuk rollback.
+The telemetry layer collects observations, the policy layer evaluates them against configuration, and the execution layer applies actions. `tempo` records the original state of managed processes for restoration.
 
-### Modul
+### Crates
 
-| Crate | Peran |
-|---|---|
-| `genoz-cortex` | Tipe data, `Config`, `Action`, dan kebijakan deterministik `decide_with_managed`. |
-| `genoz-pulse` | Sampling proses, memori, thermal, baterai, dan UID login. |
-| `genoz-ember` | Hysteresis thermal `ThermalGuard`. |
-| `genoz-mist` | Klasifikasi level memori dan perhitungan rate memori. |
-| `genoz-tempo` | Eksekusi `SetNice`/`RestoreNice`/`DutyCycle`/`RestoreDuty` dengan guard UID dan nama proses. |
-| `genoz-flow` | Wrapper `run-cmd`: nice 10 dan `setiopolicy_np` I/O throttle. |
-| `genoz-quench` | Stop dan cek status service Homebrew. |
-| `genoz-lens` | Audit proses Microsoft Edge: klasifikasi, count, RSS, CPU, top process. |
-| `genoz-veil` | Kebijakan prioritas renderer Microsoft Edge. |
-| `genoz-cli` | Binary `genoz` dengan subcommand `daemon`, `doctor`, `lens`, `quench`, `run-cmd`. |
+| Crate | Responsibility |
+| --- | --- |
+| `genoz-cortex` | Shared types, configuration, actions, and deterministic policy decisions. |
+| `genoz-pulse` | Process, memory, thermal, battery, and login UID sampling. |
+| `genoz-ember` | Thermal state hysteresis through `ThermalGuard`. |
+| `genoz-mist` | Memory classification and memory rate calculations. |
+| `genoz-tempo` | Executes nice and duty-cycle actions with UID and process-name checks. |
+| `genoz-flow` | Implements the command wrapper and disk I/O throttling. |
+| `genoz-quench` | Stops and checks Homebrew services. |
+| `genoz-lens` | Classifies Edge processes and reports process count, RSS, and CPU usage. |
+| `genoz-veil` | Defines Edge renderer priority policies. |
+| `genoz-cli` | Provides the `genoz` command-line interface. |
 
-## Kebutuhan
+## Requirements
 
-- macOS arm64 (target utama MacBook Air M1 8GB).
-- Rust toolchain stable dengan Cargo.
-- `ps`, `vm_stat`, `memory_pressure`, `sysctl`, `pmset` (bawaan macOS).
-- Homebrew untuk `genoz quench` dan status service.
-- Xcode Command Line Tools untuk build kext (`clang`, `ld`, `xcrun`).
-- Untuk build/load kext di Apple Silicon: security policy yang mengizinkan kext lokal dan approval user di System Settings.
+- macOS on Apple Silicon for the currently targeted build.
+- The stable Rust toolchain with Cargo.
+- macOS utilities `ps`, `vm_stat`, `memory_pressure`, `sysctl`, and `pmset`.
+- Homebrew for service management and service status checks.
+- Xcode Command Line Tools for the optional kernel extension build (`clang`, `ld`, and `xcrun`).
 
 ## Build
 
-Build seluruh workspace:
+Clone the repository and build the workspace from its root directory.
 
 ```bash
+git clone https://github.com/akufikri/genoz.git
+cd genoz
 cargo build --release
 ```
 
-Binary:
-
-```text
-target/release/genoz
-```
-
-Verifikasi versi:
+The binary is written to `target/release/genoz`.
 
 ```bash
 ./target/release/genoz --version
 ```
 
-Output:
+Example output
 
 ```text
 genoz 0.1.0
 ```
 
-Opsional, pasang ke PATH:
+To install the binary in a directory on your PATH, you can use a user-owned directory such as `~/.local/bin`.
 
 ```bash
-install -m 755 target/release/genoz /usr/local/bin/genoz
+mkdir -p ~/.local/bin
+install -m 755 target/release/genoz ~/.local/bin/genoz
+export PATH="$HOME/.local/bin:$PATH"
 ```
 
-## Menjalankan
+Add the PATH export to your shell profile if needed.
+
+## Quick start
+
+Start with a dry run to inspect decisions before enabling actions.
+
+```bash
+genoz doctor
+genoz daemon --once --dry-run
+```
+
+Run the daemon as the logged-in user.
 
 ```bash
 genoz daemon
+```
+
+Additional examples
+
+```bash
 genoz daemon --once
 genoz daemon --dry-run
-genoz daemon --once --dry-run
 genoz daemon --config ~/.config/genoz/config.toml --poll-ms 500
 genoz daemon --simulate-thermal serious
 ```
 
-Daemon harus dijalankan sebagai user login. Jika dijalankan sebagai root, proses keluar dengan kode `2`:
+The daemon rejects root execution with exit code 2 and the following message
 
 ```text
 genoz: run as login user, not root
 ```
 
-`--dry-run` tetap menghitung keputusan tetapi tidak mengeksekusi aksi. `--once` menjalankan satu siklus lalu keluar dan mencetak JSON observasi + aksi. Saat keluar normal atau menerima Ctrl-C, daemon memanggil restore untuk mengembalikan proses yang dikelola dan mengirim `SIGCONT`.
+`--dry-run` computes decisions without executing actions. `--once` performs one cycle and prints observations and actions as JSON. On normal exit or Ctrl-C, the daemon restores managed process state and sends `SIGCONT` where applicable.
 
-## Perintah CLI
+## CLI reference
 
 ### `genoz daemon`
 
-| Flag | Arti |
-|---|---|
-| `--config PATH` | Memakai file konfigurasi tertentu. |
-| `--poll-ms N` | Override interval sampling. |
-| `--dry-run` | Hitung policy tanpa eksekusi aksi. |
-| `--once` | Satu siklus lalu keluar. |
-| `--simulate-thermal LEVEL` | Ganti input thermal dengan `nominal`, `fair`, `serious`, atau `critical`. |
+| Flag | Description |
+| --- | --- |
+| `--config PATH` | Use a specific configuration file. |
+| `--poll-ms N` | Override the sampling interval in milliseconds. |
+| `--dry-run` | Evaluate policies without executing actions. |
+| `--once` | Run one cycle and exit. |
+| `--simulate-thermal LEVEL` | Override the thermal input with `nominal`, `fair`, `serious`, or `critical`. |
 
 ### `genoz doctor`
 
-Memeriksa OS/arch, UID non-root, ketersediaan `ps`, `sysctl`, `vm_stat`, `memory_pressure`, `brew`, level thermal, dan status service. Exit `0` jika semua cek lulus.
+Checks the OS and architecture, non-root UID, required utilities, Homebrew availability, thermal state, and service status. Exits with code 0 when all checks pass.
 
 ### `genoz lens`
 
@@ -132,7 +154,7 @@ genoz lens --seconds 5
 genoz lens --seconds 5 --json
 ```
 
-Mengaudit Microsoft Edge: jumlah proses, total RSS MB, rata-rata CPU, grup `browser`/`renderer`/`gpu`/`utility`/`crashpad`/`other`, dan top 10 proses. `--json` mengeluarkan laporan JSON.
+Reports Edge process count, total RSS in MB, average CPU usage, process groups (`browser`, `renderer`, `gpu`, `utility`, `crashpad`, and `other`), and the top 10 processes. Use `--json` for machine-readable output.
 
 ### `genoz quench`
 
@@ -140,12 +162,14 @@ Mengaudit Microsoft Edge: jumlah proses, total RSS MB, rata-rata CPU, grup `brow
 genoz quench
 ```
 
-Menghentikan service di `services.stop` (default `mariadb`, `postgresql@15`, `redis`) dengan `brew services stop`, lalu menampilkan status. Tidak memakai `sudo`. Exit `1` jika masih ada service yang berjalan.
+Stops services listed in `services.stop` using `brew services stop` and reports their status. The command does not use `sudo`. It exits with code 1 if any configured service remains running.
 
-Rollback:
+To restart the default services, run
 
 ```bash
-brew services start mariadb postgresql@15 redis
+brew services start mariadb
+brew services start postgresql@15
+brew services start redis
 ```
 
 ### `genoz run-cmd`
@@ -154,17 +178,11 @@ brew services start mariadb postgresql@15 redis
 genoz run-cmd -- rsync -a src/ backup/
 ```
 
-Menjalankan program tanpa shell, dengan nice dari `wrapper.nice` (default 10) dan `setiopolicy_np(IOPOL_TYPE_DISK, IOPOL_SCOPE_PROCESS, IOPOL_THROTTLE)`.
+Runs a program directly without a shell, using `wrapper.nice` (10 by default) and `setiopolicy_np(IOPOL_TYPE_DISK, IOPOL_SCOPE_PROCESS, IOPOL_THROTTLE)`.
 
-## Konfigurasi
+## Configuration
 
-Path default:
-
-```text
-~/.config/genoz/config.toml
-```
-
-Jika file belum ada, Genoz membuat konfigurasi default. Konfigurasi TOML yang dibuat kira-kira:
+The default configuration path is `~/.config/genoz/config.toml`. Genoz creates a default configuration when the file does not exist.
 
 ```toml
 [general]
@@ -197,35 +215,41 @@ nice = 10
 stop = ["mariadb", "postgresql@15", "redis"]
 ```
 
-### Perhitungan duty cycle
+### Duty-cycle calculation
 
-- Proses background dipilih hanya jika UID proses == UID login dan namanya ada di `background.names`.
-- Total core background dihitung dari jumlah `%cpu` proses terpilih dibagi 100.
-- Cap core = `serious_bg_core_cap` (0.5) saat effective thermal >= Serious, selain itu `max_bg_cores` (1.0).
-- Jika total core > cap: `duty = floor(cap / bg_cores * 100)`, di-clamp `20..100`; jika tidak, `duty = 100`.
-- Memory `Warn` membatasi duty maksimum 40; `Critical` maksimum 25.
-- Duty cycle hanya dijadwalkan untuk nama di `duty_cycle_names`, dan guard eksekusi hanya menerima UID login + nama literal `mdworker_shared`.
+1. Select background processes whose UID matches the logged-in user and whose names appear in `background.names`.
+2. Estimate total core usage by dividing the sum of their CPU percentages by 100.
+3. Use `serious_bg_core_cap` at Serious or higher effective thermal states. Otherwise, use `max_bg_cores`.
+4. When usage exceeds the budget, calculate `floor(cap / bg_cores * 100)` and clamp the result to 20–100%. Otherwise, use 100%.
+5. Limit the duty cycle to 40% in the Warn memory state and 25% in the Critical state.
 
-### Level memori
+Duty cycling is scheduled only for names in `duty_cycle_names`. The execution guard currently permits only `mdworker_shared` owned by the logged-in user.
 
-- `Critical`: `free_pct < 20` atau `compressor_pages >= compressor_pages_critical`.
-- `Warn`: `free_pct < free_warn_pct` atau `compressor_pages >= compressor_pages_warn`.
-- `Normal`: selain itu.
+### Memory levels
 
-## Keamanan dan permission
+| Level | Condition |
+| --- | --- |
+| Critical | `free_pct < 20` or `compressor_pages >= compressor_pages_critical` |
+| Warn | `free_pct < free_warn_pct` or `compressor_pages >= compressor_pages_warn` |
+| Normal | Neither threshold is met |
 
-- Tidak ada penggunaan `sudo` di kode Genoz. Daemon menolak UID 0.
-- Seleksi proses selalu membandingkan UID proses dengan UID login saat ini.
-- `tempo` memverifikasi ulang UID dan nama proses lewat `ps` sebelum `SIGSTOP` dan sebelum `SIGCONT`.
-- `SIGSTOP` hanya untuk `mdworker_shared` milik user login; proses background lain hanya mendapat nice.
-- Jika verifikasi gagal atau PID tidak lagi valid, PID di-drop dan tidak dipaksa.
-- Semua restore memakai `SIGCONT`, bukan kill.
-- Kegagalan perintah eksternal (`ps`, `sysctl`, `pmset`, `brew`, `vm_stat`, `memory_pressure`) dilaporkan sebagai error/log, bukan panic.
-- Kext hanya probe/load proof; tidak ada hook scheduler, `vm_compressor`, atau enforcement di kernel.
+## Safety and permissions
 
-## GenozAegis kext
+- The daemon refuses to run as root. Normal runtime operations do not invoke `sudo`.
+- Process selection checks the logged-in user's UID. Before sending `SIGSTOP` or `SIGCONT`, `tempo` rechecks the UID and process name using `ps`.
+- Only `mdworker_shared` may be paused. Other selected background processes receive nice adjustments.
+- If a PID is invalid or verification fails, it is dropped from management.
+- Restoration uses `SIGCONT` for paused processes. Genoz does not kill managed processes.
+- External command failures are reported through errors or logs.
+- The kernel extension is experimental and provides no kernel-level enforcement.
 
-Lokasi source dan build:
+Review the configured service list before running `genoz quench`, since stopping a service can interrupt applications using it.
+
+## Experimental GenozAegis kernel extension
+
+The optional `GenozAegis` extension (`com.genoz.aegis`) is a build and load proof of concept. The current build targets `arm64e`. Loading it is unnecessary for the user-space daemon.
+
+### Files
 
 ```text
 kernel/aegis/src/GenozAegis.cpp
@@ -234,91 +258,74 @@ kernel/aegis/build.sh
 kernel/aegis/build/GenozAegis.kext
 ```
 
-Build:
+### Build and inspect
 
 ```bash
 bash kernel/aegis/build.sh
-```
-
-Binary dibangun untuk `arm64e`:
-
-```bash
-clang -arch arm64e -mkernel -fapple-kext ...
-ld -arch arm64e -kext -o ...
-```
-
-Kontrak penting:
-
-- `KMOD_EXPLICIT_DECL` harus memakai fungsi start/stop valid (`genoz_kmod_start`, `genoz_kmod_stop`), bukan `0, 0`. Jika `start` NULL, kernel menolak load dengan `NULL module start pointer`.
-- Binary wajib memiliki simbol `_kmod_info`.
-- `Info.plist` wajib memuat `OSBundleLibraries` untuk `com.apple.kpi.bsd`, `com.apple.kpi.iokit`, `com.apple.kpi.libkern`, dan `com.apple.kpi.mach` versi `9.0.0`.
-- Ownership bundle saat load harus `root:wheel`.
-
-Diagnostik:
-
-```bash
 kmutil print-diagnostics --bundle-path "$PWD/kernel/aegis/build/GenozAegis.kext"
 ```
 
-Load setelah build dan chown:
+The build uses `clang -arch arm64e -mkernel -fapple-kext` and `ld -arch arm64e -kext`. The bundle must include the `_kmod_info` symbol and valid start and stop functions in `KMOD_EXPLICIT_DECL`. Its `Info.plist` must declare the required BSD, IOKit, libkern, and Mach KPI libraries.
+
+### Loading and unloading
+
+Loading a local kernel extension requires administrative privileges and a compatible macOS security policy. Changing startup security settings reduces system security guarantees. Use a dedicated test machine if you choose to experiment with the extension. Approval requirements vary by Mac and macOS version.
+
+For an authorized test environment that already permits local extensions, the existing build workflow uses
 
 ```bash
 sudo chown -R root:wheel kernel/aegis/build/GenozAegis.kext
 sudo kmutil load --bundle-path "$PWD/kernel/aegis/build/GenozAegis.kext" -v
 ```
 
-Jika muncul:
+If macOS requests approval, follow the system prompt in System Settings → Privacy & Security and restart if requested. A rebuilt binary may require approval again.
 
-```text
-Extension with identifiers com.genoz.aegis not approved to load. Please approve using System Settings.
-```
-
-Approve lewat **System Settings → Privacy & Security → Allow kernel extension**, reboot bila diminta, lalu ulangi `kmutil load`. Build ulang yang mengubah binary dapat meminta approval ulang karena hash berubah.
-
-Verifikasi:
+Verify the loaded extension and version property
 
 ```bash
 kmutil showloaded | grep com.genoz.aegis
 ioreg -l -w0 | grep -i genoz_version
 ```
 
-Saat kext start, ia menetapkan property `genoz_version = "0.1.0"`. Unload:
+The extension sets `genoz_version` to `0.1.0` when it starts. To unload it
 
 ```bash
 sudo kmutil unload -b com.genoz.aegis
 ```
 
-Risiko: kext lokal tanpa signing identity tidak layak didistribusikan, approval AuxKC bisa hilang setelah update macOS, dan mengubah boot security menurunkan jaminan keamanan mesin.
+Local unsigned builds are unsuitable for general distribution. macOS updates may invalidate approvals. Broader compatibility and a production distribution strategy remain open work.
 
-## Pengujian
+## Testing
 
 ```bash
 cargo test --workspace
 ```
 
-Cakupan test mencakup parsing telemetri, klasifikasi memori, hysteresis thermal, kebijakan duty/nice/thermal/memory, guard UID/nama, audit lens, wrapper, quench, dan CLI.
+Tests cover telemetry parsing, memory classification, thermal hysteresis, policy decisions, UID and process-name guards, Edge auditing, command wrapping, service management, and CLI behavior.
 
-## Struktur repo
+Runtime verification has been performed on Apple Silicon M1. Additional Mac models and macOS versions require testing before support can be claimed.
+
+## Repository structure
 
 ```text
 .
 ├── Cargo.toml
-├── apps/genoz-cli/       # binary genoz
-├── modules/              # crate cortex, pulse, ember, mist, tempo, flow, quench, lens, veil
-├── kernel/aegis/         # source, plist, dan build script kext GenozAegis
-└── specs/policy/         # invariant kebijakan
+├── apps/genoz-cli/     # CLI binary
+├── modules/           # Resource management crates
+├── kernel/aegis/      # Experimental kernel extension
+└── specs/policy/      # Policy invariants
 ```
 
-Folder `docs/` berisi catatan desain lokal dan di-exclude dari repository GitHub melalui `.gitignore`.
+The local `docs/` directory contains design notes and is excluded from the GitHub repository through `.gitignore`.
 
-## Batasan saat ini
+## Current limitations
 
-- Enforcement hanya user-space; kext belum memberi hook kernel.
-- Duty cycle hanya untuk `mdworker_shared` milik user login.
-- Test dan verifikasi runtime dilakukan di macOS arm64 M1; dukungan platform lain tidak diklaim.
-- `genoz lens` dan `genoz doctor` bergantung pada tool macOS (`ps`, `vm_stat`, `memory_pressure`, `sysctl`, `pmset`, `brew`).
-- Approval kext dan load kernel bergantung pada kebijakan security mesin dan tidak dapat diotomasi penuh.
+- Runtime enforcement is limited to user space.
+- Duty cycling is limited to eligible `mdworker_shared` processes owned by the logged-in user.
+- Intel Macs and other Apple Silicon generations have not yet been verified.
+- Diagnostics depend on macOS utilities and, for service checks, Homebrew.
+- Kernel extension approval and loading depend on the machine's security policy and may require manual interaction.
 
-## Lisensi
+## License
 
-MIT, sesuai metadata `Cargo.toml`.
+MIT, as specified in `Cargo.toml`.
