@@ -1,4 +1,4 @@
-# GenOz
+# 🧬 GenOz
 
 Genoz is a modular, Rust-based resource management tool for macOS. It monitors system telemetry and applies deterministic policies to help manage background workloads, particularly on Macs with limited memory.
 
